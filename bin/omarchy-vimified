@@ -1,0 +1,191 @@
+#!/usr/bin/env lua
+-- Read-only source scanner plus safe JSON override editor.
+local function exists(path)
+  local f = io.open(path, "r"); if f then f:close(); return true end
+  return false
+end
+local home = os.getenv("HOME") or ""
+local installed = home .. "/.config/omarchy/plugins/omarchy-vimified"
+local cmd = arg[1]
+if cmd == "settings" then
+  local pipe, err = io.popen([[omarchy-shell shell summon omarchy-vimified '{"view":"settings"}']], "r")
+  if not pipe then io.stderr:write(tostring(err) .. "\n"); os.exit(1) end
+  local response = pipe:read("*a"):match("^%s*(.-)%s*$")
+  local ok = pipe:close()
+  if ok and response == "ok" then os.exit(0) end
+  io.stderr:write("Could not open the Vimified settings panel. Make sure the plugin is enabled.\n")
+  os.exit(1)
+end
+local invoked = arg[0]:gsub("/+$", "")
+local source = debug.getinfo(1, "S").source
+local actual = source:sub(1, 1) == "@" and source:sub(2) or invoked
+local script = actual:match("^(.*)/bin/omarchy%-vimified$") or invoked:match("^(.*)/bin/omarchy%-vimified$")
+if script and script:match("/%.local$") then script = nil end
+if not script or not exists(script .. "/lua/overrides.lua") then
+  if exists(installed .. "/lua/overrides.lua") then script = installed
+  else script = "." end
+end
+local overrides_file = (os.getenv("HOME") or "") .. "/.config/omarchy/omarchy-vimified-overrides.json"
+local json = dofile(script .. "/lua/overrides.lua")
+local function q(v) return json.quote(tostring(v)) end
+
+local function read(path)
+  local f, err = io.open(path, "r"); if not f then return nil, err end
+  local s = f:read("*a"); f:close(); return s
+end
+local actions = {}
+local binds, direct_binds, current = {}, {}, nil
+local hl = {
+  define_submap = function(name, callback) current=name; binds[name] = binds[name] or {}; direct_binds[name] = direct_binds[name] or {}; callback(); current=nil end,
+  bind = function(key, callback, opts)
+    local target = current and (opts and opts.vimified_command and binds[current] or direct_binds[current])
+    if target then target[#target + 1] = tostring(key) end
+  end,
+  unbind = function() end,
+  dispatch = function() end,
+  exec_cmd = function() end,
+  config = function() end,
+  get_config = function() return 1 end,
+  dsp = { submap=function() return function() end end, focus=function() return function() end end,
+    layout=function() return function() end end, window={swap=function() return function() end end,
+      resize=function() return function() end end, move=function() return function() end end} }
+}
+_G.hl = hl
+_G.o = { bind=function() end, rebind=function() end }
+_G.OMARCHY_VIMIFIED_INSPECT = true
+local ok, loaded = pcall(dofile, script .. "/lua/init.lua")
+if not ok then io.stderr:write("could not inspect runtime declarations: " .. tostring(loaded) .. "\n"); os.exit(2) end
+actions = loaded.core.actions
+local current_overrides, decode_err = json.read(overrides_file)
+if not current_overrides then io.stderr:write(decode_err .. "\n"); os.exit(2) end
+local reserved = { escape=true, ["return"]=true, tab=true, space=true }
+local function action_key(submap, id) return submap .. "::" .. id end
+local function encode_action(a)
+  return '{"submap":' .. (a.submap and q(a.submap) or 'null') .. ',"action_id":' .. q(a.id or "") .. ',"key":' .. q(a.key or "") .. ',"label":' .. q(a.id or "") .. ',"kind":' .. q(a.kind or "unknown") .. '}'
+end
+local function emit_actions(filter, as_json)
+  if not as_json then
+    for _,a in ipairs(actions) do
+      if not filter or a.submap == filter then
+        io.write(string.format("%-14s %-24s %-12s %s\n", a.submap or "(global)", a.key or "", a.kind or "unknown", a.id or ""))
+      end
+    end
+    return
+  end
+  io.write('{"schema_version":1,"actions":[')
+  local first = true
+  for _,a in ipairs(actions) do
+    if not filter or a.submap == filter then
+      if not first then io.write(',') end; first = false; io.write(encode_action(a))
+    end
+  end
+  io.write(']}\n')
+end
+local function find_action(submap, id)
+  for _,a in ipairs(actions) do if a.submap == submap and a.id == id and a.kind == "command" then return a end end
+end
+local function with_edit_lock(callback)
+  local config_dir = (os.getenv("HOME") or "") .. "/.config/omarchy"
+  local lock_path = overrides_file .. ".lock"
+  local quoted_dir = "'" .. config_dir:gsub("'", "'\\''") .. "'"
+  local quoted_lock = "'" .. lock_path:gsub("'", "'\\''") .. "'"
+  local made = os.execute("mkdir -p " .. quoted_dir)
+  if made ~= true and made ~= 0 then return nil, 2, "could not create override directory" end
+  local acquired = os.execute("mkdir " .. quoted_lock)
+  if acquired ~= true and acquired ~= 0 then return nil, 4, "another key edit is in progress" end
+  local ok, result, code, message = pcall(callback)
+  os.execute("rmdir " .. quoted_lock .. " 2>/dev/null")
+  if not ok then return nil, 2, tostring(result) end
+  if not result then return nil, code or 2, message or "key edit failed" end
+  return result
+end
+local function report_edit_error(code, message)
+  io.stderr:write(tostring(message) .. "\n")
+  os.exit(code or 2)
+end
+if cmd == "--help" or cmd == "-h" or cmd == "help" or not cmd then
+  io.write([[omarchy-vimified - inspect and safely move built in submap keys
+
+Commands:
+  settings                     Open the native shortcut editor
+  list [SUBMAP] [--json]       Show registered actions (JSON is opt-in)
+  move SUBMAP ACTION_ID KEY    Preview a key move
+  move SUBMAP ACTION_ID KEY --apply
+  restore SUBMAP ACTION_ID     Preview restoring its declared key
+  restore SUBMAP ACTION_ID --apply
+]])
+  os.exit(0)
+end
+if cmd == "--version" or cmd == "-v" or cmd == "version" then io.write("omarchy-vimified 2.0.0\n"); os.exit(0) end
+if cmd == "list" or cmd == "actions" then
+  local filter = arg[2]
+  if filter == "--json" then filter = arg[3] end
+  local as_json = arg[2] == "--json" or arg[3] == "--json"
+  emit_actions(filter, as_json); os.exit(0)
+end
+if cmd == "restore" then
+  local submap, id = arg[2], arg[3]
+  if not submap or not id then io.stderr:write("usage: omarchy-vimified restore SUBMAP ACTION_ID [--apply]\n"); os.exit(2) end
+  local action = find_action(submap, id)
+  if not action then io.stderr:write("action not found in runtime declarations\n"); os.exit(2) end
+  local applying = arg[4] == "--apply"
+  local function edit()
+    local candidate, read_err = json.read(overrides_file)
+    if not candidate then return nil, 2, "could not re-read overrides: " .. tostring(read_err) end
+    candidate[action_key(submap, id)] = nil
+    for _,other in ipairs(actions) do
+      local effective = candidate[action_key(other.submap, other.id)] or other.original_key or other.key
+      if other.submap == submap and other.id ~= id and effective:lower() == (action.original_key or action.key):lower() then
+        return nil, 3, "restore would collide with " .. other.id
+      end
+    end
+    if not applying then return candidate end
+    local ok, why = json.write_atomic(overrides_file, candidate)
+    if not ok then return nil, 2, why end
+    local catalog = {}; for _,a in ipairs(actions) do if a.submap then catalog[#catalog+1] = {submap=a.submap,id=a.id,key=candidate[action_key(a.submap,a.id)] or a.original_key or a.key,description=a.id,kind=a.kind} end end
+    local cat_ok, cat_err = json.write_text_atomic((os.getenv("HOME") or "") .. "/.config/omarchy/omarchy-vimified-actions.json", json.encode_actions(catalog))
+    if not cat_ok then return nil, 2, cat_err end
+    return candidate
+  end
+  local candidate, edit_code, edit_err
+  if applying then candidate, edit_code, edit_err = with_edit_lock(edit)
+  else candidate, edit_code, edit_err = edit() end
+  if not candidate then report_edit_error(edit_code, edit_err) end
+  if applying then io.write('{"ok":true,"applied":true}\n')
+  else io.write('{"ok":true,"preview":true,"restore":{"submap":' .. q(submap) .. ',"action_id":' .. q(id) .. '}}\n') end
+  os.exit(0)
+end
+if cmd == "move" or cmd == "edit" then
+  local submap, id, key = arg[2], arg[3], arg[4]
+  if not submap or not id or not key then io.stderr:write("usage: omarchy-vimified move SUBMAP ACTION_ID KEY [--apply]\n"); os.exit(2) end
+  local action = find_action(submap, id)
+  if not action then io.stderr:write("action not found as an editable string-command submap_cmd declaration\n"); os.exit(2) end
+  local normalized = key:lower()
+  if not normalized:match("^[%a%d]$") then io.stderr:write("key must be one letter or digit\n"); os.exit(2) end
+  if reserved[normalized] then io.stderr:write("key is reserved for submap navigation\n"); os.exit(3) end
+  local applying = arg[5] == "--apply"
+  local function edit()
+    local latest, read_err = json.read(overrides_file)
+    if not latest then return nil, 2, "could not re-read overrides: " .. tostring(read_err) end
+    for _,other in ipairs(actions) do
+      local effective = latest[action_key(other.submap, other.id)] or other.key
+      if other.submap == submap and other.id ~= id and effective and effective:lower() == normalized then return nil, 3, "collision appeared before apply" end
+    end
+    local fresh = latest[action_key(action.submap, action.id)] or action.key
+    if not applying then return {latest=latest, from=fresh} end
+    latest[action_key(action.submap, action.id)] = key
+    local ok, why = json.write_atomic(overrides_file, latest)
+    if not ok then return nil, 2, why end
+    local catalog = {}; for _,a in ipairs(actions) do if a.submap then catalog[#catalog+1] = {submap=a.submap,id=a.id,key=latest[action_key(a.submap,a.id)] or a.original_key or a.key,description=a.id,kind=a.kind} end end
+    local cat_ok, cat_err = json.write_text_atomic((os.getenv("HOME") or "") .. "/.config/omarchy/omarchy-vimified-actions.json", json.encode_actions(catalog))
+    if not cat_ok then return nil, 2, cat_err end
+    return {latest=latest, from=fresh}
+  end
+  local result, edit_code, edit_err
+  if applying then result, edit_code, edit_err = with_edit_lock(edit)
+  else result, edit_code, edit_err = edit() end
+  if not result then report_edit_error(edit_code, edit_err) end
+  io.write('{"ok":true,"preview":' .. tostring(not applying) .. ',"action":{"submap":' .. q(submap) .. ',"action_id":' .. q(id) .. ',"from":' .. q(result.from) .. ',"to":' .. q(key) .. '}}\n')
+  os.exit(0)
+end
+io.stderr:write("usage: omarchy-vimified {settings|list|move|restore} ...\n"); os.exit(2)

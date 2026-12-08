@@ -1,0 +1,25 @@
+-- ~/.config/hypr/omarchy-vimified-config.lua
+-- Declarative configuration template for omarchy-vimified.
+-- Copy this file to ~/.config/hypr/omarchy-vimified-config.lua to define your custom submaps.
+
+return {
+  submaps = {
+    -- Example 1: Local Projects / Dev Environments
+    -- {
+    --   name = "Work",
+    --   trigger = "ALT + W",
+    --   icon = "💼",
+    --   title = "Work Projects",
+    --   entries = {
+    --     { key = "d", label = "Dashboard Local", cmd = "omarchy-launch-webapp 'http://localhost:3000'" },
+    --     { key = "s", label = "Dev Server", cmd = "uwsm-app -- xdg-terminal-exec -e bash -c 'npm run dev'" },
+    --     { key = "g", label = "Lazygit", cmd = "uwsm-app -- xdg-terminal-exec -e lazygit" },
+    --   },
+    -- },
+  },
+
+  options = {
+    absorb_defaults = true,
+    hud_breadcrumb = true,
+  },
+}

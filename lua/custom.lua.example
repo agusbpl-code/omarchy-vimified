@@ -1,0 +1,61 @@
+-- ~/.config/hypr/omarchy-vimified-custom.lua
+-- Copy this example to ~/.config/hypr/omarchy-vimified-custom.lua to add custom bindings.
+-- Vimified loads it before building the hub, so you can register submaps in the
+-- hub and also give them a direct shortcut.
+
+local vim = _G.omarchy_vimified
+local hl = _G.hl
+local o = _G.o
+local home = os.getenv("HOME") or ""
+
+-- =============================================================================
+-- Example 1: University portal submap
+-- =============================================================================
+-- Register actions inside the UNLP submap.
+hl.define_submap("UNLP", function()
+  -- submap_cmd(key, label, command) runs the command and resets the submap.
+  vim.submap_cmd("a", "AU24 Economics", "omarchy-launch-webapp 'https://www.au24-2021.econo.unlp.edu.ar/'")
+  vim.submap_cmd("l", "LINTI Courses", "omarchy-launch-webapp 'https://catedras.linti.unlp.edu.ar/index.php?'")
+  vim.submap_cmd("i", "IDEAS Computer Science", "omarchy-launch-webapp 'https://ideas.info.unlp.edu.ar/'")
+  vim.submap_cmd("m", "Moodle Courses", "omarchy-launch-webapp 'https://asignaturas.info.unlp.edu.ar/my/'")
+  vim.submap_cmd("r", "Relax RelAlg", "omarchy-launch-webapp 'https://dbis-uibk.github.io/relax/calc/local/misc/local/0'")
+  vim.submap_cmd("h", "OpenStax Biology", "omarchy-launch-webapp 'https://openstax.org/books/biology-2e/pages/2-1-atoms-isotopes-ions-and-molecules-the-building-blocks'")
+
+  -- Exit with Escape.
+  hl.bind("ESCAPE", vim.reset_submap)
+end)
+
+-- Open UNLP directly with Alt+U and show the HUD.
+vim.bind_submap("U", "UNLP")
+
+-- Open UNLP from the hub with U.
+vim.register_hub_target({ "u", "U" }, "UNLP")
+
+
+-- =============================================================================
+-- Example 2: Custom global shortcut
+-- =============================================================================
+-- Use Super+Alt+Space to run a workspace startup script.
+-- Release the existing shortcut before assigning it.
+hl.unbind("SUPER + ALT + SPACE")
+o.bind(
+  "SUPER + ALT + SPACE",
+  "Start Workspace (start.sh)",
+  string.format("uwsm-app -- xdg-terminal-exec --dir=%s/brain -- %s/brain/start.sh", home, home)
+)
+
+
+-- =============================================================================
+-- Example 3: Local project submap
+-- =============================================================================
+--[[
+hl.define_submap("Work", function()
+  vim.submap_cmd("d", "Local Dashboard", "omarchy-launch-webapp 'http://localhost:3000'")
+  vim.submap_cmd("s", "Local Server", "uwsm-app -- xdg-terminal-exec -e bash -c 'npm run dev'")
+  vim.submap_cmd("g", "Git Graph", "uwsm-app -- xdg-terminal-exec -e lazygit")
+  hl.bind("ESCAPE", vim.reset_submap)
+end)
+
+vim.bind_submap("W", "Work")
+vim.register_hub_target({ "w", "W" }, "Work")
+--]]
